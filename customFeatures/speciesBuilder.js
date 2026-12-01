@@ -3073,6 +3073,13 @@ function cspcFeatLabelToId(label) {
     return f ? f.ID : null;
 }
 
+/**
+ * characterSheet für compiled Traits (gleiche Semantik wie PHB speciesTraitList):
+ * - 0 = kein Merkmalsblock auf dem Bogen (z. B. nur spellLabel → Vergabe über Step 7)
+ * - 1 = Block anzeigen
+ * - "1:LEVEL:n" = Block + Step-7-Zauber erst ab Stufe n
+ * Wichtig: 0 ist Anzeige-Hide, keine Unlock-Sperre (siehe isSpeciesTraitUnlockedForLevel).
+ */
 function cspcComputeCharacterSheet(row, hasLongDesc) {
     if (!hasLongDesc) return 0;
     const lvl = Math.max(1, parseInt(row.level, 10) || 1);
