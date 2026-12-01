@@ -3488,7 +3488,9 @@ function renderAttackRow(row, item, charData, strMod, dexMod, pb) {
     const descCell = inputs[5].parentElement; 
     
     if (isFinesse) {
-        inputs[5].style.display = 'none'; 
+        // Klasse + display:none — Print-CSS setzt sonst display:flex !important auf .table-input
+        inputs[5].classList.add('finesse-placeholder-hidden');
+        inputs[5].style.display = 'none';
         
         let select = descCell.querySelector('select.finesse-selector');
         if (!select) {
@@ -3525,6 +3527,7 @@ function renderAttackRow(row, item, charData, strMod, dexMod, pb) {
         
     } else {
         // Standard Waffe (Kein Finesse)
+        inputs[5].classList.remove('finesse-placeholder-hidden');
         inputs[5].style.display = 'block';
         inputs[5].value = "-";
         
@@ -5002,14 +5005,8 @@ function processFeats(data) {
             // TAGS Parsen
             const parsedText = parseFeatDescription(rawText, data);
 
-            htmlContent += `
-                <div class="feature-block">
-                    <div class="feature-header">
-                        <span class="feature-title">${title}</span>
-                    </div>
-                    <div class="feature-text">${parsedText}</div>
-                </div>
-            `;
+            // Einzeilig wie Klassenmerkmale — sonst pre-wrap + Zeilen im Template → Rieslücken
+            htmlContent += `<div class="feature-block"><div class="feature-header"><span class="feature-title">${title}</span></div><div class="feature-text">${parsedText}</div></div>`;
         }
     });
 
@@ -5028,14 +5025,7 @@ function processFeats(data) {
         
         const parsedText = parseFeatDescription(rawText, data);
 
-        htmlContent += `
-            <div class="feature-block">
-                <div class="feature-header">
-                    <span class="feature-title">${title}</span>
-                </div>
-                <div class="feature-text">${parsedText}</div>
-            </div>
-        `;
+        htmlContent += `<div class="feature-block"><div class="feature-header"><span class="feature-title">${title}</span></div><div class="feature-text">${parsedText}</div></div>`;
     }
 
     featsContainer.innerHTML = htmlContent;
@@ -5709,14 +5699,8 @@ function processSpeciesTraits(data) {
             let parsedText = parseSpeciesTraitDescription(rawText, data);
 
             if (parsedText) {
-                htmlContent += `
-                    <div class="feature-block">
-                        <div class="feature-header">
-                            <span class="feature-title">${title}</span>
-                        </div>
-                        <div class="feature-text">${parsedText}</div>
-                    </div>
-                `;
+                // Einzeilig wie Klassenmerkmale — sonst pre-wrap + Zeilen im Template → Rieslücken
+                htmlContent += `<div class="feature-block"><div class="feature-header"><span class="feature-title">${title}</span></div><div class="feature-text">${parsedText}</div></div>`;
             }
         }
     });

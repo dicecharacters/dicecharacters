@@ -2011,11 +2011,24 @@ function setupPointBuy() {
         scoreInput.ondragstart = (e) => e.preventDefault();
 
         scoreInput.addEventListener('input', updatePointBuy);
+        // Hartes Clamp erst beim Verlassen – sonst wird „1“→8 und „15“→85→15
+        scoreInput.addEventListener('blur', commitPointBuyScoreInput);
     });
 
 
     setupMobileAttributeUI();
 
+    updatePointBuy();
+}
+
+/** Point-Buy-Feld auf 8–15 festnageln (nach manueller Tastatureingabe). */
+function commitPointBuyScoreInput(e) {
+    const scoreInput = e?.target;
+    if (!scoreInput) return;
+    let score = parseInt(scoreInput.value, 10);
+    if (isNaN(score) || score < 8) score = 8;
+    if (score > 15) score = 15;
+    scoreInput.value = score;
     updatePointBuy();
 }
 
@@ -2029,7 +2042,10 @@ function updatePointBuy() {
         if (isNaN(score)) score = 8;
         if (score < 8) score = 8;
         if (score > 15) score = 15;
-        scoreInput.value = score;
+        // Aktives Tippen nicht überschreiben (Zwischenschritt „1“ bei Ziel „14“)
+        if (document.activeElement !== scoreInput) {
+            scoreInput.value = score;
+        }
         
         const costObject = attributeScorePointCosts.find(c => c.score === score);
         if (costObject) {
@@ -7991,14 +8007,14 @@ function isSpeciesSpellFeature(feature) {
 }
 
 /**
- * Prüft, ob ein Volksmerkmal für die Charakterstufe freigeschaltet ist
- * (characterSheet „1:LEVEL:n“ wie auf dem Charakterbogen).
+ * Step-7-Zaubervergabe: nur den :LEVEL:n-Anteil von characterSheet als Unlock lesen.
+ * characterSheet steuert die Sheet-Anzeige (0 = Merkmalsblock ausblenden, 1/3 = zeigen,
+ * 0:ANC/0:LIN = Umleitung) – 0 bedeutet NICHT „gesperrt“ für Zaubergrants
+ * (z. B. Aasimar Lichtträger, Tiefling Jenseitige Präsenz).
  */
 function isSpeciesTraitUnlockedForLevel(trait, characterLevel) {
     if (!trait) return false;
-    const status = trait.characterSheet;
-    if (status === 0 || status === "0") return false;
-    const statusStr = String(status == null ? "1" : status);
+    const statusStr = String(trait.characterSheet == null ? "1" : trait.characterSheet);
     if (statusStr.includes(":LEVEL:")) {
         const targetLevel = parseInt(statusStr.split(":LEVEL:")[1], 10);
         if (!Number.isFinite(targetLevel)) return true;

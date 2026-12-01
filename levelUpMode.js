@@ -28,6 +28,8 @@ const LEVEL_UP_BASE_STORAGE_KEYS = [
 
 let dcLevelUpSnapshotCache = null;
 let dcLevelUpTargetLevel = null;
+/** Verhindert erneutes Rückrechnen der Attribut-Basen nach ASI-Wahl (Step-6-Ready). */
+let dcLevelUpAttributeBasesSeeded = false;
 
 /**
  * Schritt-7-Ausnahme: Talent-/Merkmals-translationLabels, die im Level-Up
@@ -847,38 +849,105 @@ function buildLanguagesListTextFromRuleData(snapshotBase, classForm) {
     return translated.length > 0 ? translated.join(", ") : "";
 }
 
+//=======================================================================
+// Level-Up: gemeinsame Override-Checkbox-Politik (Fertigkeiten / Saves / Waffen / Rüstung)
+//=======================================================================
+
 /**
- * Skill-Checkboxen in overrides an classForm.skills angleichen.
- * Manuell auf dem Bogen aktivierte Fertigkeiten (nicht in classForm) bleiben erhalten.
+ * Einheitliche Politik für regelbasierte Checkboxen nach dem Stufenaufstieg:
+ *
+ * 1) Neu seit Einstieg gewährt → true
+ *    (alte false-Overrides dürfen neue Regelgewinne nicht blockieren)
+ * 2) Sonst, wenn Bogen-Override zum Key existiert → Override behalten (an/aus)
+ *    — deckt ab: manuell aus (trotz alter Regel) und manuell an (außerhalb der Regeln)
+ * 3) Sonst → aktueller Regelzustand
+ *
+ * Genutzt von: Fertigkeiten, Rettungswürfe, Waffen-/Rüstungsvertrautheit.
+ *
  * @param {object} overrides
- * @param {object} classForm
- * @param {object} [previousCheckboxes] – Snapshot vor dem Sync (für manuelle Bogen-Toggles)
+ * @param {{
+ *   allCheckboxIds: Iterable<string>,
+ *   entryGrantedIds: Set<string>|Iterable<string>,
+ *   currentGrantedIds: Set<string>|Iterable<string>,
+ *   previousCheckboxes?: object
+ * }} opts
  */
-function syncLevelUpSkillCheckboxesInOverrides(overrides, classForm, previousCheckboxes) {
+function applyLevelUpCheckboxGrantPolicy(overrides, opts) {
+    if (!overrides) return;
+    if (!overrides.checkboxes) overrides.checkboxes = {};
+
+    const allIds = opts?.allCheckboxIds;
+    if (!allIds) return;
+
+    const entryGranted = opts.entryGrantedIds instanceof Set
+        ? opts.entryGrantedIds
+        : new Set(opts.entryGrantedIds || []);
+    const currentGranted = opts.currentGrantedIds instanceof Set
+        ? opts.currentGrantedIds
+        : new Set(opts.currentGrantedIds || []);
+    const prev = opts.previousCheckboxes && typeof opts.previousCheckboxes === "object"
+        ? opts.previousCheckboxes
+        : {};
+
+    for (const checkboxId of allIds) {
+        if (!checkboxId) continue;
+        const newlyGranted = currentGranted.has(checkboxId) && !entryGranted.has(checkboxId);
+
+        if (newlyGranted) {
+            overrides.checkboxes[checkboxId] = true;
+        } else if (Object.prototype.hasOwnProperty.call(prev, checkboxId)) {
+            overrides.checkboxes[checkboxId] = !!prev[checkboxId];
+        } else {
+            overrides.checkboxes[checkboxId] = currentGranted.has(checkboxId);
+        }
+    }
+}
+
+/** Skill-IDs (classForm) → Checkbox-IDs auf dem Bogen. */
+function levelUpSkillIdsToCheckboxIdSet(skillIds) {
+    const out = new Set();
+    if (typeof skillList === "undefined" || !Array.isArray(skillList)) return out;
+    const wanted = new Set((skillIds || []).map(id => String(id)));
+    skillList.forEach(skill => {
+        if (wanted.has(String(skill.skillCategoryNumber))) {
+            out.add(`${skill.translationLabel}Trained`);
+        }
+    });
+    return out;
+}
+
+/** Alle Fertigkeits-Checkbox-IDs + gewährte IDs aus einer classForm. */
+function collectLevelUpSkillCheckboxGrantSets(classForm) {
+    const allCheckboxIds = [];
+    if (typeof skillList !== "undefined" && Array.isArray(skillList)) {
+        skillList.forEach(skill => allCheckboxIds.push(`${skill.translationLabel}Trained`));
+    }
+    const rawIds = [...(classForm?.skills || [])];
+    if (classForm?.primalKnowledgeSkill) {
+        rawIds.push(classForm.primalKnowledgeSkill);
+    }
+    return {
+        allCheckboxIds,
+        grantedCheckboxIds: levelUpSkillIdsToCheckboxIdSet(rawIds)
+    };
+}
+
+/**
+ * Skill-Checkboxen: gemeinsame Grant-Politik.
+ * classForm.skills ist bereits von Abwahl-Scrub bereinigt; manuell nur am Bogen an → behalten.
+ */
+function syncLevelUpSkillCheckboxesInOverrides(overrides, classForm, previousCheckboxes, entryClassForm) {
     if (!overrides.checkboxes) overrides.checkboxes = {};
     if (typeof skillList === "undefined" || !Array.isArray(skillList)) return;
 
-    const trained = new Set((classForm?.skills || []).map(id => String(id)));
-    // Barbar Urwissen: eigener Slot, nicht Teil des skills-Arrays
-    if (classForm?.primalKnowledgeSkill) {
-        trained.add(String(classForm.primalKnowledgeSkill));
-    }
-    const prev = previousCheckboxes && typeof previousCheckboxes === "object"
-        ? previousCheckboxes
-        : {};
+    const current = collectLevelUpSkillCheckboxGrantSets(classForm);
+    const entry = collectLevelUpSkillCheckboxGrantSets(entryClassForm || {});
 
-    skillList.forEach(skill => {
-        const checkboxId = `${skill.translationLabel}Trained`;
-        const skillId = String(skill.skillCategoryNumber);
-        const fromRules = trained.has(skillId);
-        if (fromRules) {
-            overrides.checkboxes[checkboxId] = true;
-        } else if (prev[checkboxId] === true) {
-            // Manuell auf dem Bogen aktiviert (z. B. Täuschen per Checkbox)
-            overrides.checkboxes[checkboxId] = true;
-        } else {
-            overrides.checkboxes[checkboxId] = false;
-        }
+    applyLevelUpCheckboxGrantPolicy(overrides, {
+        allCheckboxIds: current.allCheckboxIds,
+        entryGrantedIds: entry.grantedCheckboxIds,
+        currentGrantedIds: current.grantedCheckboxIds,
+        previousCheckboxes
     });
 }
 
@@ -892,10 +961,12 @@ const LEVEL_UP_SAVING_THROW_CHECKBOX_IDS = [
 ];
 
 /** Kontext für Custom-Class-Grants (Rettungswürfe) wie auf dem Bogen. */
-function buildLevelUpCharDataForCustomGrants(character, snapshotBase) {
+function buildLevelUpCharDataForCustomGrants(character, snapshotBase, levelOverride) {
     const classForm = character?.classForm || safeParseJson(snapshotBase?.classForm, {});
     const className = character?.class || snapshotBase?.class || "";
-    const level = character?.level || snapshotBase?.level || 1;
+    const level = levelOverride != null
+        ? levelOverride
+        : (character?.level || snapshotBase?.level || 1);
     return {
         basic: { class: className, level },
         class: className,
@@ -949,23 +1020,86 @@ function collectLevelUpProficientSavingThrowCheckboxIds(className, classForm, ch
     return ids;
 }
 
-/** Rettungswurf-Checkboxen in overrides an Klassen-/Form-Regeln angleichen. */
-function syncLevelUpSavingThrowCheckboxesInOverrides(overrides, character, snapshotBase) {
+/** Rettungswürfe zu einer festen Stufe (Snapshot-Basis). */
+function collectLevelUpProficientSavingThrowCheckboxIdsAtLevel(snapshotBase, level) {
+    const className = snapshotBase?.class || "";
+    const classForm = safeParseJson(snapshotBase?.classForm, {}) || {};
+    const charData = buildLevelUpCharDataForCustomGrants(
+        { class: className, level, classForm },
+        snapshotBase,
+        level
+    );
+    return collectLevelUpProficientSavingThrowCheckboxIds(className, classForm, charData);
+}
+
+/**
+ * Rettungswurf-Checkboxen: gleiche Grant-Politik wie Fertigkeiten / Waffen / Rüstung.
+ */
+function syncLevelUpSavingThrowCheckboxesInOverrides(
+    overrides,
+    character,
+    snapshotBase,
+    previousCheckboxes,
+    entryLevel
+) {
     if (!overrides.checkboxes) overrides.checkboxes = {};
+
+    const entryLvl = parseInt(entryLevel, 10)
+        || parseInt(snapshotBase?.ruleLevel || snapshotBase?.level, 10)
+        || 1;
     const className = character?.class || snapshotBase?.class;
     const classForm = character?.classForm || safeParseJson(snapshotBase?.classForm, {});
-    const charData = buildLevelUpCharDataForCustomGrants(character, snapshotBase);
-    const proficient = collectLevelUpProficientSavingThrowCheckboxIds(className, classForm, charData);
+    const charDataNow = buildLevelUpCharDataForCustomGrants(character, snapshotBase);
 
-    LEVEL_UP_SAVING_THROW_CHECKBOX_IDS.forEach(checkboxId => {
-        overrides.checkboxes[checkboxId] = proficient.has(checkboxId);
+    const currentGranted = collectLevelUpProficientSavingThrowCheckboxIds(
+        className, classForm, charDataNow
+    );
+    const entryGranted = collectLevelUpProficientSavingThrowCheckboxIdsAtLevel(
+        snapshotBase, entryLvl
+    );
+
+    applyLevelUpCheckboxGrantPolicy(overrides, {
+        allCheckboxIds: LEVEL_UP_SAVING_THROW_CHECKBOX_IDS,
+        entryGrantedIds: entryGranted,
+        currentGrantedIds: currentGranted,
+        previousCheckboxes
     });
+}
+
+/**
+ * Skill-IDs, die auf dem Bogen explizit abgewählt wurden (overrides.checkboxes …Trained === false).
+ * @returns {Set<string>}
+ */
+function getLevelUpSheetRejectedSkillIdSet() {
+    const rejected = new Set();
+    if (!isLevelUpMode()) return rejected;
+    if (typeof skillList === "undefined" || !Array.isArray(skillList)) return rejected;
+
+    const snap = getLevelUpSnapshot();
+    const checkboxes = snap?.overrides?.checkboxes;
+    if (!checkboxes || typeof checkboxes !== "object") return rejected;
+
+    skillList.forEach(skill => {
+        const checkboxId = `${skill.translationLabel}Trained`;
+        if (checkboxes[checkboxId] === false) {
+            rejected.add(String(skill.skillCategoryNumber));
+        }
+    });
+    return rejected;
+}
+
+/** true, wenn diese Skill-ID auf dem Bogen abgewählt war. */
+function isLevelUpSkillRejectedOnSheet(skillId) {
+    if (skillId == null || skillId === "") return false;
+    return getLevelUpSheetRejectedSkillIdSet().has(String(skillId));
 }
 
 /**
  * Level-Up: Fertigkeiten/Werkzeuge aus dem Einstiegs-Snapshot behalten, die in Schritt 2
  * (Hintergrund-Fertigkeiten, Begabt u. a.) gewählt wurden und in Schritt 6 nicht im DOM stehen.
  * saveClassForm sammelt sonst nur Schritt-6-Selects und löscht die Hintergrund-Anteile.
+ * Auf dem Bogen abgewählte Fertigkeiten (Override false) werden nicht zurückgemerged —
+ * erneute Vergabe in Schritt 6 / durch Merkmale bleibt möglich.
  */
 function mergeLevelUpPreservedClassFormProficiencies(
     selectedSkills,
@@ -986,19 +1120,75 @@ function mergeLevelUpPreservedClassFormProficiencies(
     }
     if (!prev || typeof prev !== "object") return;
 
-    const mergeIds = (target, source) => {
+    const rejectedSkills = getLevelUpSheetRejectedSkillIdSet();
+
+    const mergeIds = (target, source, skipIds) => {
         if (!Array.isArray(target) || !Array.isArray(source)) return;
         source.forEach(rawId => {
             const v = String(rawId ?? "").trim();
             if (!v || v === "0" || v === "null") return;
+            if (skipIds && skipIds.has(v)) return;
             if (!target.includes(v)) target.push(v);
         });
     };
 
-    mergeIds(selectedSkills, prev.skills);
-    mergeIds(selectedTools, prev.tools);
-    mergeIds(selectedInstruments, prev.instruments);
-    mergeIds(selectedGames, prev.games);
+    mergeIds(selectedSkills, prev.skills, rejectedSkills);
+    mergeIds(selectedTools, prev.tools, null);
+    mergeIds(selectedInstruments, prev.instruments, null);
+    mergeIds(selectedGames, prev.games, null);
+
+    // DOM/Appends können abgewählte Skills noch enthalten (gesperrte Selects).
+    // Entfernen, außer: freier Re-Pick in Schritt 6 oder neu (nicht in Einstiegs-classForm).
+    scrubLevelUpRejectedSkillsFromSelection(selectedSkills, prev.skills);
+}
+
+/**
+ * Entfernt auf dem Bogen abgewählte Skill-IDs aus der Auswahl, sofern sie nicht
+ * in einem ungesperrten Skill-Select stehen (Re-Grant) und schon am Einstieg existierten.
+ * @param {string[]} selectedSkills
+ * @param {Array} [entrySkills]
+ */
+function scrubLevelUpRejectedSkillsFromSelection(selectedSkills, entrySkills) {
+    if (!isLevelUpMode() || !Array.isArray(selectedSkills)) return;
+    const rejected = getLevelUpSheetRejectedSkillIdSet();
+    if (!rejected.size) return;
+
+    const entrySet = new Set(
+        (Array.isArray(entrySkills) ? entrySkills : []).map(id => String(id ?? "").trim())
+            .filter(v => v && v !== "0" && v !== "null")
+    );
+
+    const keepFromUnlocked = new Set();
+    const root = document.getElementById("step6") || document;
+    root.querySelectorAll('select[id^="skill"]').forEach(sel => {
+        if (!sel.value || sel.disabled) return;
+        keepFromUnlocked.add(String(sel.value));
+    });
+
+    for (let i = selectedSkills.length - 1; i >= 0; i--) {
+        const id = String(selectedSkills[i] ?? "").trim();
+        if (!rejected.has(id)) continue;
+        if (keepFromUnlocked.has(id)) continue;
+        // Neu in diesem Aufstieg (nicht in Einstiegs-classForm) → behalten
+        if (!entrySet.has(id)) continue;
+        selectedSkills.splice(i, 1);
+    }
+}
+
+/**
+ * Gesperrte Skill-Selects leeren, wenn der Wert auf dem Bogen abgewählt war.
+ * Muss nach applyLevelUpStep6Locks laufen.
+ */
+function clearLevelUpSheetRejectedSkillSelects() {
+    if (!isLevelUpMode()) return;
+    const root = document.getElementById("step6");
+    if (!root) return;
+    root.querySelectorAll('select[id^="skill"]').forEach(sel => {
+        if (!sel.value) return;
+        if (!isLevelUpSkillRejectedOnSheet(sel.value)) return;
+        if (!sel.disabled && !sel.classList.contains("level-up-field-locked")) return;
+        levelUpSetSelectValue(sel, "");
+    });
 }
 
 /**
@@ -1366,8 +1556,19 @@ function collectLevelUpArmorWeaponCategorySetsAtLevel(snapshotBase, level) {
     return collectLevelUpArmorWeaponCategorySets(ref, snapshotBase);
 }
 
+/** Kategorie-Set + Map → Set von Checkbox-IDs. */
+function levelUpCategorySetToCheckboxIds(catMap, categorySet) {
+    const out = new Set();
+    if (!catMap || !categorySet) return out;
+    categorySet.forEach(cat => {
+        const id = catMap[cat];
+        if (id) out.add(id);
+    });
+    return out;
+}
+
 /**
- * Rüstungs-/Waffen-Checkboxen: Bogenzustand behalten, nur neu gewährte Regel-Vertrautheit aktivieren.
+ * Rüstungs-/Waffen-Checkboxen: gemeinsame Grant-Politik.
  * @param {number} entryLevel – Stufe vor dem Stufenaufstieg
  */
 function syncLevelUpArmorWeaponProficiencyCheckboxesInOverrides(
@@ -1378,9 +1579,6 @@ function syncLevelUpArmorWeaponProficiencyCheckboxesInOverrides(
     entryLevel
 ) {
     if (!overrides.checkboxes) overrides.checkboxes = {};
-    const prev = previousCheckboxes && typeof previousCheckboxes === "object"
-        ? previousCheckboxes
-        : {};
 
     const entryLvl = parseInt(entryLevel, 10)
         || parseInt(snapshotBase?.ruleLevel || snapshotBase?.level, 10)
@@ -1388,23 +1586,17 @@ function syncLevelUpArmorWeaponProficiencyCheckboxesInOverrides(
     const newRules = collectLevelUpArmorWeaponCategorySets(character, snapshotBase);
     const entryRules = collectLevelUpArmorWeaponCategorySetsAtLevel(snapshotBase, entryLvl);
 
-    const mergeCategory = (catMap, newSet, entrySet) => {
-        Object.keys(catMap).forEach(catKey => {
-            const cat = parseInt(catKey, 10);
-            const id = catMap[cat];
-            const newlyGranted = newSet.has(cat) && !entrySet.has(cat);
-            if (newlyGranted) {
-                overrides.checkboxes[id] = true;
-            } else if (Object.prototype.hasOwnProperty.call(prev, id)) {
-                overrides.checkboxes[id] = !!prev[id];
-            } else {
-                overrides.checkboxes[id] = newSet.has(cat);
-            }
+    const syncByMap = (catMap, newSet, entrySet) => {
+        applyLevelUpCheckboxGrantPolicy(overrides, {
+            allCheckboxIds: Object.values(catMap),
+            entryGrantedIds: levelUpCategorySetToCheckboxIds(catMap, entrySet),
+            currentGrantedIds: levelUpCategorySetToCheckboxIds(catMap, newSet),
+            previousCheckboxes
         });
     };
 
-    mergeCategory(LEVEL_UP_ARMOR_PROF_CHECKBOX_BY_CAT, newRules.armor, entryRules.armor);
-    mergeCategory(LEVEL_UP_WEAPON_PROF_CHECKBOX_BY_CAT, newRules.weapon, entryRules.weapon);
+    syncByMap(LEVEL_UP_ARMOR_PROF_CHECKBOX_BY_CAT, newRules.armor, entryRules.armor);
+    syncByMap(LEVEL_UP_WEAPON_PROF_CHECKBOX_BY_CAT, newRules.weapon, entryRules.weapon);
 }
 
 /**
@@ -1424,16 +1616,19 @@ function syncLevelUpOverridesFromRuleData(overrides, character, snapshotBase, en
         || parseInt(snapshotBase?.ruleLevel || snapshotBase?.level, 10)
         || 1;
 
-    const prevSkillCheckboxes = Object.assign({}, o.checkboxes || {});
-    syncLevelUpSkillCheckboxesInOverrides(o, classForm, prevSkillCheckboxes);
+    // Eine gemeinsame Checkbox-Politik für Skills / Saves / Waffen / Rüstung
+    const prevCheckboxes = Object.assign({}, o.checkboxes || {});
+    const entryClassForm = safeParseJson(snapshotBase?.classForm, {}) || {};
+    syncLevelUpSkillCheckboxesInOverrides(o, classForm, prevCheckboxes, entryClassForm);
     syncLevelUpSubclassDisplayInOverrides(o, character, classForm);
-    syncLevelUpSavingThrowCheckboxesInOverrides(o, character, snapshotBase);
+    syncLevelUpSavingThrowCheckboxesInOverrides(
+        o, character, snapshotBase, prevCheckboxes, entryLvl
+    );
     syncLevelUpArmorWeaponProficiencyCheckboxesInOverrides(
         o, character, snapshotBase, originalCheckboxes, entryLvl
     );
 
     // Gemeisterte Werkzeuge: manuelle Entfernungen behalten; nur neu gewährte ergänzen
-    const entryClassForm = safeParseJson(snapshotBase?.classForm, {}) || {};
     const entryToolNames = collectMasteredToolNamesFromRuleData(snapshotBase, entryClassForm);
     const newToolNames = collectMasteredToolNamesFromRuleData(snapshotBase, classForm);
     const hadManualToolsOverride = Object.prototype.hasOwnProperty.call(o.inputs, "masteredTools");
@@ -1710,7 +1905,7 @@ function startLevelUpFromSheet() {
 
     const msg = tLevelUp(
         "levelUpStartConfirmLabel",
-        "Durch einen Stufenaufstieg werden manuelle Eingaben auf Seite 3 \"KLASSENMERKMALE & TALENTE\" überschrieben. Manuell angepasste Stufen werden zurückgesetzt. Vor dem Stufenaufstieg wird automatisch eine JSON-Datei als Backup erstellt. Fortfahren?"
+        "Durch einen Stufenaufstieg werden manuelle Eingaben in Textfeldern überschrieben (u. a. Klassenmerkmale & Talente, sowie Waffenmeisterschaften und Sprachen). Manuell angepasste Stufen werden zurückgesetzt. Vor dem Stufenaufstieg wird automatisch eine JSON-Datei als Backup erstellt. Fortfahren?"
     );
     if (!confirm(msg)) return;
 
@@ -2162,6 +2357,8 @@ function initLevelUpMode() {
         return false;
     }
 
+    dcLevelUpAttributeBasesSeeded = false;
+
     applyLevelUpModeChrome();
     configureLevelUpLevelInput();
     applyLevelUpCustomBibRestrictions();
@@ -2262,7 +2459,15 @@ function levelUpApplyClassFormArray(prefix, values, root) {
             return (na || 0) - (nb || 0);
         });
     values.forEach((val, i) => {
-        if (selects[i]) levelUpSetSelectValue(selects[i], val);
+        if (!selects[i]) return;
+        // Abgewählte Bogen-Fertigkeiten nicht in gesperrte Selects hydrieren
+        // (sonst sammelt saveClassForm sie trotz Override false wieder ein).
+        if (prefix === "skill" && typeof isLevelUpSkillRejectedOnSheet === "function"
+            && isLevelUpSkillRejectedOnSheet(val)) {
+            levelUpSetSelectValue(selects[i], "");
+            return;
+        }
+        levelUpSetSelectValue(selects[i], val);
     });
 }
 
@@ -2352,7 +2557,12 @@ function reapplyStep6ClassFormSelections() {
 
     // Barbar Urwissen: eigener classForm-Schlüssel, nicht im skills-Array
     if (cf.primalKnowledgeSkill) {
-        levelUpSetSelectValue(document.getElementById("skill0"), cf.primalKnowledgeSkill);
+        const pk = cf.primalKnowledgeSkill;
+        if (typeof isLevelUpSkillRejectedOnSheet === "function" && isLevelUpSkillRejectedOnSheet(pk)) {
+            levelUpSetSelectValue(document.getElementById("skill0"), "");
+        } else {
+            levelUpSetSelectValue(document.getElementById("skill0"), pk);
+        }
     }
 
     const eq = cf.classEquipmentChoices;
@@ -2597,12 +2807,11 @@ function levelUpRestoreAsiChoices(featLevel, asiChoices) {
 }
 
 /**
- * Schritt-4-Basiswerte setzen.
- * LEVEL-UP RECONSTRUCTION ONLY: bevorzugt stumme attributeBases;
- * sonst Fallback Basis = Gesamt − Talent − Hintergrund − Klasse.
+ * Stellt versteckte Schritt-4-Score-Inputs für Level-Up bereit.
+ * @returns {HTMLElement|null} Host-Container
  */
-function seedLevelUpAttributeBasesFromTotals() {
-    if (typeof character === "undefined" || typeof attributeList === "undefined") return;
+function ensureLevelUpHiddenAttributeScoreInputs() {
+    if (typeof attributeList === "undefined" || !Array.isArray(attributeList)) return null;
 
     let host = document.getElementById("levelUpHiddenAttributeScores");
     if (!host) {
@@ -2623,6 +2832,50 @@ function seedLevelUpAttributeBasesFromTotals() {
             host.appendChild(input);
         }
     });
+    return host;
+}
+
+/**
+ * Schritt-4-Basiswerte setzen.
+ * LEVEL-UP: Nach Feat-Hydration (Step 6) sind Bogen-Totals maßgeblich.
+ * attributeBases behalten, wenn Basis+Boni bereits exakt zum Total passen;
+ * sonst Basis = Total − Hintergrund − Talent − Klasse.
+ * Vor Feat-UI (Step 5): nur Blob/Fallback — kein Rückrechnen ohne Talentboni.
+ * Einmal-Lock: erneutes Step-6-Ready darf ASI nicht in die Basis zurückrechnen.
+ */
+function seedLevelUpAttributeBasesFromTotals() {
+    if (typeof character === "undefined" || typeof attributeList === "undefined") return;
+
+    ensureLevelUpHiddenAttributeScoreInputs();
+
+    // Nach erstem autoritativen Seed: Basen nicht erneut anfassen (ASI-Schutz)
+    if (dcLevelUpAttributeBasesSeeded) return;
+
+    const recon = getLevelUpReconstructionData();
+    const bases = recon?.attributeBases && typeof recon.attributeBases === "object"
+        ? recon.attributeBases
+        : null;
+
+    const featUiReady = document.querySelectorAll('select[name^="feats"]').length > 0;
+
+    // Step 5 / vor Feat-Hydration: Blob bevorzugen (ohne Feat-Boni nicht rückrechnen)
+    if (!featUiReady) {
+        attributeList.forEach(attr => {
+            const stringId = attr.translationLabel.replace("Label", "");
+            const el = document.getElementById(`${stringId}Score`);
+            if (!el) return;
+            if (bases && bases[stringId] != null) {
+                el.value = String(parseInt(bases[stringId], 10) || 0);
+                return;
+            }
+            const total = parseInt(character[`${stringId}TotalScore`], 10);
+            const backgroundBonus = character.backgroundAttributeBonuses?.[attr.translationLabel] || 0;
+            if (Number.isFinite(total)) {
+                el.value = String(Math.max(0, total - backgroundBonus));
+            }
+        });
+        return;
+    }
 
     const featBonuses = (typeof calculateFeatBonuses === "function")
         ? calculateFeatBonuses()
@@ -2630,7 +2883,8 @@ function seedLevelUpAttributeBasesFromTotals() {
     const distBonuses = (typeof calculateCustomAttributeDistributionBonuses === "function")
         ? calculateCustomAttributeDistributionBonuses()
         : {};
-    const recon = getLevelUpReconstructionData();
+
+    const syncedBases = {};
 
     attributeList.forEach(attr => {
         const stringId = attr.translationLabel.replace("Label", "");
@@ -2640,23 +2894,40 @@ function seedLevelUpAttributeBasesFromTotals() {
         const featBonus = featBonuses[stringId] || 0;
         const classBonus = ((typeof classAttributeBonuses !== "undefined" && classAttributeBonuses[stringId]) || 0)
             + (distBonuses[stringId] || 0);
+        const bonusSum = backgroundBonus + featBonus + classBonus;
 
         const el = document.getElementById(`${stringId}Score`);
         if (!el) return;
 
-        const bases = recon?.attributeBases;
-
-        // Autoritative Basen aus Rekonstruktionsdaten (kein Rückwärtsrechnen bei Klassenboni)
-        if (bases && bases[stringId] != null) {
-            el.value = String(parseInt(bases[stringId], 10) || 0);
-            return;
-        }
-
         const total = parseInt(character[totalKey], 10);
+        const blobBase = (bases && bases[stringId] != null)
+            ? parseInt(bases[stringId], 10)
+            : NaN;
+
+        let baseVal;
         if (Number.isFinite(total)) {
-            el.value = String(Math.max(0, total - backgroundBonus - featBonus - classBonus));
+            // Blob passt bereits zum aktuellen Total → behalten
+            if (Number.isFinite(blobBase) && (blobBase + bonusSum) === total) {
+                baseVal = blobBase;
+            } else {
+                // Bogen weicht ab (manuelle Korrektur) → rückrechnen
+                baseVal = Math.max(0, total - bonusSum);
+            }
+        } else if (Number.isFinite(blobBase)) {
+            baseVal = blobBase;
+        } else {
+            baseVal = 0;
         }
+
+        el.value = String(baseVal);
+        syncedBases[stringId] = baseVal;
     });
+
+    if (!character.levelUpReconstruction || typeof character.levelUpReconstruction !== "object") {
+        character.levelUpReconstruction = { version: 1 };
+    }
+    character.levelUpReconstruction.attributeBases = syncedBases;
+    dcLevelUpAttributeBasesSeeded = true;
 }
 
 /** Extrahiert Stufennummer aus Step-6-Label, z. B. „(Stufe 3)“ / „(Stufe: 3)“. */
@@ -3103,6 +3374,8 @@ function onLevelUpStep6Ready() {
     seedLevelUpAttributeBasesFromTotals();
     if (typeof updateLiveAttributes === "function") updateLiveAttributes();
     applyLevelUpStep6Locks();
+    // Nach Locks: abgewählte Bogen-Fertigkeiten aus gesperrten Selects nehmen
+    clearLevelUpSheetRejectedSkillSelects();
     applyLevelUpCustomBibRestrictions();
     if (typeof refreshAllMagicInitiateSpellListDropdowns === "function") {
         refreshAllMagicInitiateSpellListDropdowns();
