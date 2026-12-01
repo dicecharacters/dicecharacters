@@ -1,6 +1,21 @@
 // newsData.js
 const newsUpdates = [
      {
+        date: "01.12.2026",
+        version: "v1.9",
+        content: `
+            Bugfixing:
+            <ul class="news-list">
+                <li>Attribute verteilen (Schritt 4): Bei der Point-Buy-Methode führte die manuelle Zahleneingabe (via Tastatur) fälschlicherweise immer zum Wert 15 – dies funktioniert ab sofort wie vorgesehen.</li>
+                <li>Zauber (Schritt 7): Volkszauber auf Stufe 1, die direkt vom Hauptvolk und nicht von einer Erblinie stammen (z. B. der Zaubertrick "Licht" beim Aasimar), sind durch das letzte Update verloren gegangen. Diese werden nun wieder angezeigt.</li>
+                <li>Übersetzungen: Fehlerhafte Darstellung von Übersetzungsschlüsseln (wie z. B. "cubeOfGraniteLabel") behoben.</li>
+                <li>Charakterbogen (Seite 2): Im Feld "Physische Angriffe" rutschte bei Finesse-Waffen (wie Degen und Dolch) beim PDF-Druck die Angabe "Geschicklichkeit" oder "Stärke" eine Zeile nach unten – dies wird jetzt korrekt platziert.</li>
+                <li>Charakterbogen (Seite 3 & 4): Formatierungsfehler in den mehrzeiligen Textboxen behoben – automatische Zeilenumbrüche sowie die Enter-Taste funktionieren nun wieder normal, ohne dass der Cursor an den Zeilenanfang zurückspringt und bestehenden Text überschreibt.</li>
+                <li>Charakterbogen (Stufenaufstieg): Nachträgliche manuelle Anpassungen an Attributen, Fertigkeiten oder Rettungswürfen werden bei einem Stufenaufstieg nun konsequent beibehalten und sauber übernommen.</li>
+            </ul>
+        `
+     },
+     {
         date: "11.11.2026",
         version: "v1.8",
         content: `
