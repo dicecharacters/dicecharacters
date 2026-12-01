@@ -5645,6 +5645,7 @@ function processSpeciesTraits(data) {
         let traitData = speciesTraitList.find(t => t.speciesTraitLabel === traitLabel);
         if (!traitData) return;
 
+        // characterSheet = nur Bogen-Anzeige (0 = Block aus). Step-7-Zauber: isSpeciesTraitUnlockedForLevel.
         let status = traitData.characterSheet;
         let descKey = traitData.speciesTraitDSheet;
         let titleKey = traitLabel;

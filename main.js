@@ -8026,6 +8026,8 @@ function isSpeciesTraitUnlockedForLevel(trait, characterLevel) {
 /**
  * Gruppen fester Volkszauber pro Trait bzw. Erblinie (Anzeige in Schritt 7).
  * Persistenz bleibt über source.name = speciesSpellsLabel.
+ * Trait-Pfad: Levelgate nur über isSpeciesTraitUnlockedForLevel (:LEVEL:n).
+ * Erblinie-Pfad: weiterhin character.level >= lineageEntry.level (eigenes Feld).
  */
 function getSpeciesSpellFeatureGroups(character) {
     if (!character?.species) return [];
